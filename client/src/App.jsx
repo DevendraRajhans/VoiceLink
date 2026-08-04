@@ -1,30 +1,20 @@
-import { useEffect } from "react";
-import socket from "./socket/socket.js";
+import { Routes, Route } from "react-router-dom";
+import Home from "./pages/Home";
+import CreateRoom from "./pages/CreateRoom";
+import JoinRoom from "./pages/JoinRoom";
+import Receiver from "./pages/Receiver";
+import Microphone from "./pages/Microphone";
 
 function App() {
-
-  useEffect(() => {
-
-    socket.on("connect", () => {
-      console.log(" Connected:", socket.id);
-    });
-
-    socket.on("disconnect", () => {
-      console.log(" Disconnected");
-    });
-
-    return () => {
-      socket.off("connect");
-      socket.off("disconnect");
-    };
-
-  }, []);
-
   return (
-    <div className="flex h-screen justify-center items-center">
-      <h1 className="text-4xl font-bold text-blue-500">
-        VoiceLink
-      </h1>
+    <div className="min-h-screen text-white font-sans selection:bg-yellow-500 selection:text-black">
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/create" element={<CreateRoom />} />
+        <Route path="/join" element={<JoinRoom />} />
+        <Route path="/receiver" element={<Receiver />} />
+        <Route path="/microphone" element={<Microphone />} />
+      </Routes>
     </div>
   );
 }

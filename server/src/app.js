@@ -1,33 +1,20 @@
 import express from "express";
-import http from "http";
-import { Server } from "socket.io";
 import cors from "cors";
 
 const app = express();
 
-app.use(cors());
+// Configure CORS to allow requests from the React frontend
+app.use(cors({
+    origin: process.env.CLIENT_URL || "http://localhost:5173",
+    methods: ["GET", "POST"]
+}));
 
-const server = http.createServer(app);
+// Built-in middleware to parse JSON bodies
+app.use(express.json());
 
-const io = new Server(server, {
-    cors: {
-        origin: "http://localhost:5173",
-        methods: ["GET", "POST"]
-    }
-});
-
-io.on("connection", (socket) => {
-    console.log("✅ Client Connected:", socket.id);
-
-    socket.on("disconnect", () => {
-        console.log("❌ Client Disconnected:", socket.id);
-    });
-});
-
+// Basic health check route
 app.get("/", (req, res) => {
     res.send("VoiceLink Backend Running");
 });
 
-server.listen(5000, () => {
-    console.log("🚀 Server running on port 5000");
-});
+export default app;

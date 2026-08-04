@@ -1,1 +1,30 @@
 @import "tailwindcss";
+
+body {
+    /* Deep luxury dark theme - pure black with a subtle warm golden radial glow */
+    background-color: #050505;
+    background-image: radial-gradient(circle at 50% -20%, #2a1f00 0%, #050505 80%);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
+    color: #f3f4f6;
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Custom premium scrollbar matching the yellow theme */
+::-webkit-scrollbar {
+    width: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: rgba(0, 0, 0, 0.4); 
+}
+
+::-webkit-scrollbar-thumb {
+    background: #eab308; 
+    border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #ca8a04; 
+}

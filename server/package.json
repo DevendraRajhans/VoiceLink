@@ -9,9 +9,9 @@
   "license": "ISC",
   "author": "Devendra Suhas Rajhans",
   "type": "module",
-  "main": "index.js",
+  "main": "src/server.js",
   "scripts": {
-    "dev": "nodemon src/index.js"  
+    "dev": "nodemon src/server.js"  
   },
   "dependencies": {
     "cors": "^2.8.6",
