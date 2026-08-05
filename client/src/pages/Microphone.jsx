@@ -34,8 +34,8 @@ export default function Microphone() {
                 const stream = await navigator.mediaDevices.getUserMedia({ 
                     audio: {
                         echoCancellation: true,
-                        noiseSuppression: true,
-                        autoGainControl: true
+                        noiseSuppression: false,
+                        autoGainControl: false
                     }, 
                     video: false 
                 });

@@ -1,73 +1,95 @@
 import { generateSessionId } from "../utils/generateId.js";
+import { pubClient as redis } from "../utils/redisClient.js";
 
 class SessionManager {
-    constructor() {
-        this.sessions = new Map();
-    }
-
-    createSession(hostSocketId) {
+    async createSession(hostSocketId) {
         let sessionId;
+        let exists = true;
+        
         do {
             sessionId = generateSessionId();
-        } while (this.sessions.has(sessionId));
+            exists = await redis.exists(`session:${sessionId}`);
+        } while (exists);
 
-        this.sessions.set(sessionId, {
+        // Store session metadata in a Redis Hash
+        await redis.hSet(`session:${sessionId}`, {
             hostId: hostSocketId,
-            participants: new Map(),
-            blockedDevices: new Set(),
-            isActive: false
+            isActive: "false"
         });
+        
+        // Map host socket to this session for easy lookup on disconnect
+        await redis.set(`host:${hostSocketId}`, sessionId);
+
+        // Automatically expire session after 24 hours just to prevent zombie rooms
+        await redis.expire(`session:${sessionId}`, 86400);
 
         return sessionId;
     }
 
-    joinSession(sessionId, participantSocketId, username, deviceId) {
-        const session = this.sessions.get(sessionId);
+    async joinSession(sessionId, participantSocketId, username, deviceId) {
+        const sessionExists = await redis.exists(`session:${sessionId}`);
         
-        if (!session) {
+        if (!sessionExists) {
             return { error: "Session does not exist." };
         }
 
-        if (session.blockedDevices.has(deviceId)) {
+        const isBlocked = await redis.sIsMember(`session:${sessionId}:blocked`, deviceId);
+        if (isBlocked) {
             return { error: "You have been blocked from this room by the host." };
         }
 
-        session.participants.set(participantSocketId, { username, deviceId });
+        // Add to participants Hash
+        await redis.hSet(`session:${sessionId}:participants`, participantSocketId, JSON.stringify({ username, deviceId }));
+        
+        // Map socket to session for disconnect lookup
+        await redis.set(`socket:${participantSocketId}`, sessionId);
+
+        const hostId = await redis.hGet(`session:${sessionId}`, "hostId");
+        const isActiveStr = await redis.hGet(`session:${sessionId}`, "isActive");
 
         return { 
-            hostId: session.hostId, 
-            isActive: session.isActive 
+            hostId, 
+            isActive: isActiveStr === "true" 
         };
     }
 
-    kickParticipant(sessionId, participantId, deviceId) {
-        const session = this.sessions.get(sessionId);
-        if (!session) return;
-        
-        session.blockedDevices.add(deviceId);
-        session.participants.delete(participantId);
+    async kickParticipant(sessionId, participantId, deviceId) {
+        await redis.sAdd(`session:${sessionId}:blocked`, deviceId);
+        await redis.hDel(`session:${sessionId}:participants`, participantId);
+        await redis.del(`socket:${participantId}`);
     }
 
-    setSessionActive(hostSocketId) {
-        for (const session of this.sessions.values()) {
-            if (session.hostId === hostSocketId) {
-                session.isActive = true;
-            }
+    async setSessionActive(hostSocketId) {
+        const sessionId = await redis.get(`host:${hostSocketId}`);
+        if (sessionId) {
+            await redis.hSet(`session:${sessionId}`, "isActive", "true");
+            return sessionId;
         }
+        return null;
     }
 
-    leaveSession(socketId) {
-        for (const [sessionId, session] of this.sessions.entries()) {
-            if (session.hostId === socketId) {
-                this.sessions.delete(sessionId);
-                return { sessionId, destroyed: true };
-            }
-
-            if (session.participants.has(socketId)) {
-                session.participants.delete(socketId);
-                return { sessionId, participantLeft: socketId, hostId: session.hostId };
-            }
+    async leaveSession(socketId) {
+        // Check if it's a host leaving
+        const hostSessionId = await redis.get(`host:${socketId}`);
+        if (hostSessionId) {
+            // Destroy everything related to this session in Redis
+            await redis.del(`session:${hostSessionId}`);
+            await redis.del(`session:${hostSessionId}:participants`);
+            await redis.del(`session:${hostSessionId}:blocked`);
+            await redis.del(`host:${socketId}`);
+            return { sessionId: hostSessionId, destroyed: true };
         }
+
+        // Check if it's a participant leaving
+        const participantSessionId = await redis.get(`socket:${socketId}`);
+        if (participantSessionId) {
+            await redis.hDel(`session:${participantSessionId}:participants`, socketId);
+            await redis.del(`socket:${socketId}`);
+            
+            const hostId = await redis.hGet(`session:${participantSessionId}`, "hostId");
+            return { sessionId: participantSessionId, participantLeft: socketId, hostId };
+        }
+
         return { notFound: true };
     }
 }

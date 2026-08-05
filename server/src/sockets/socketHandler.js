@@ -4,27 +4,23 @@ export const setupSocketHandlers = (io) => {
     io.on("connection", (socket) => {
         console.log(`✅ Client Connected: ${socket.id}`);
 
-        socket.on("session:create", () => {
-            const sessionId = sessionManager.createSession(socket.id);
+        socket.on("session:create", async () => {
+            const sessionId = await sessionManager.createSession(socket.id);
             socket.join(sessionId);
             socket.emit("session:created", { sessionId });
             console.log(`🏠 Session created: ${sessionId} by Host ${socket.id}`);
         });
 
-        socket.on("session:start", () => {
-            sessionManager.setSessionActive(socket.id);
-            let targetSessionId = null;
-            for (const [id, session] of sessionManager.sessions.entries()) {
-                if (session.hostId === socket.id) targetSessionId = id;
-            }
+        socket.on("session:start", async () => {
+            const targetSessionId = await sessionManager.setSessionActive(socket.id);
             if (targetSessionId) {
                 io.to(targetSessionId).emit("session:started");
                 console.log(`▶️ Session ${targetSessionId} is now ACTIVE (Host is ready)`);
             }
         });
 
-        socket.on("session:join", ({ sessionId, username, deviceId }) => {
-            const result = sessionManager.joinSession(sessionId, socket.id, username, deviceId);
+        socket.on("session:join", async ({ sessionId, username, deviceId }) => {
+            const result = await sessionManager.joinSession(sessionId, socket.id, username, deviceId);
             
             if (result.error) {
                 socket.emit("session:error", { message: result.error });
@@ -38,8 +34,8 @@ export const setupSocketHandlers = (io) => {
         });
 
         // --- HOST MODERATION ---
-        socket.on("session:kick", ({ targetId, deviceId, sessionId }) => {
-            sessionManager.kickParticipant(sessionId, targetId, deviceId);
+        socket.on("session:kick", async ({ targetId, deviceId, sessionId }) => {
+            await sessionManager.kickParticipant(sessionId, targetId, deviceId);
             io.to(targetId).emit("session:kicked");
             
             const pSocket = io.sockets.sockets.get(targetId);
@@ -67,25 +63,25 @@ export const setupSocketHandlers = (io) => {
             io.to(targetId).emit("webrtc:ice-candidate", { senderId: socket.id, candidate });
         });
 
-        socket.on("session:leave", () => {
-            handleLeave(socket, io, true);
+        socket.on("session:leave", async () => {
+            await handleLeave(socket, io, true);
         });
 
-        socket.on("disconnect", () => {
+        socket.on("disconnect", async () => {
             console.log(`❌ Client Disconnected: ${socket.id}`);
-            handleLeave(socket, io, false);
+            await handleLeave(socket, io, false);
         });
     });
 };
 
-function handleLeave(socket, io, isExplicit = false) {
-    const result = sessionManager.leaveSession(socket.id);
+async function handleLeave(socket, io, isExplicit = false) {
+    const result = await sessionManager.leaveSession(socket.id);
             
-    if (result.destroyed) {
+    if (result?.destroyed) {
         console.log(`🗑️ Session ${result.sessionId} destroyed (Host left)`);
         io.to(result.sessionId).emit("session:destroyed", { message: "The host ended the session." });
         io.socketsLeave(result.sessionId);
-    } else if (result.participantLeft) {
+    } else if (result?.participantLeft) {
         console.log(`👋 Participant ${result.participantLeft} left session ${result.sessionId} (Explicit: ${isExplicit})`);
         
         if (isExplicit) {
