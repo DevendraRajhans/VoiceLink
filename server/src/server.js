@@ -10,6 +10,8 @@ const PORT = process.env.PORT || 5000;
 const server = http.createServer(app);
 
 const io = new Server(server, {
+    pingTimeout: 120000, // 2 minutes (prevents dropping background tabs)
+    pingInterval: 25000,
     cors: {
         origin: process.env.CLIENT_URL || "http://localhost:5173",
         methods: ["GET", "POST"]
