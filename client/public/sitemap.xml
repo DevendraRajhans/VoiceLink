@@ -2,17 +2,17 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <!-- Replace YOUR_DOMAIN_HERE with your actual live URL like https://voicelink.vercel.app before deploying! -->
   <url>
-    <loc>https://YOUR_DOMAIN_HERE/</loc>
+    <loc>https://voicelink.rajhans.online/</loc>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://YOUR_DOMAIN_HERE/create</loc>
+    <loc>https://voicelink.rajhans.online/create</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://YOUR_DOMAIN_HERE/join</loc>
+    <loc>https://voicelink.rajhans.online/join</loc>
     <changefreq>monthly</changefreq>
     <priority>0.8</priority>
   </url>
