@@ -21,22 +21,22 @@ export default function Home() {
         <div className="flex flex-col min-h-screen justify-center items-center px-4 py-8 relative">
             
             {/* SEO Hidden Text - Google Crawlers will read this but it won't clutter the UI heavily */}
-            <h1 className="sr-only">How to use your mobile as a mic when physical mic is not working</h1>
+            <h1 className="sr-only">The Browser-Based Wireless Audio Platform for Classrooms, Seminars, and Meetings</h1>
             
             <h2 className="text-5xl sm:text-6xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-amber-500 mb-6 tracking-tight text-center">
                 VoiceLink
             </h2>
             
             <p className="text-gray-400 mb-8 text-center max-w-md text-base sm:text-lg px-2">
-                Physical mic not working? Instantly turn your smartphone into a wireless PC microphone. Free, zero latency, no installation required.
+                The Browser-Based Wireless Audio Platform. Instantly transform any smartphone, laptop, or desktop into a wireless microphone or receiver for classrooms, seminars, and meetings. No installation required.
             </p>
             
             <div className="flex flex-col sm:flex-row gap-6 w-full max-w-md px-2 z-10">
                 <Link to="/create" className="flex-1 bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-bold py-4 px-6 rounded-xl text-center transition-all shadow-[0_0_15px_rgba(234,179,8,0.4)] hover:shadow-[0_0_25px_rgba(234,179,8,0.6)] transform hover:-translate-y-1">
-                    Create Room (Laptop)
+                    Create Session (Receiver)
                 </Link>
                 <Link to="/join" className="flex-1 bg-gray-800 hover:bg-gray-700 border border-gray-600 text-white font-semibold py-4 px-6 rounded-xl text-center transition-all shadow-lg hover:shadow-gray-700/50 transform hover:-translate-y-1">
-                    Join Room (Phone)
+                    Join Session (Microphone)
                 </Link>
             </div>
 
@@ -126,16 +126,16 @@ export default function Home() {
                                             <h4 className="text-lg font-bold text-yellow-400 mb-3 text-center">Epic Use Cases</h4>
                                             <ul className="text-gray-300 text-sm space-y-3">
                                                 <li className="flex items-start gap-3">
-                                                    <span className="text-yellow-500 font-bold mt-0.5">🔥</span> 
-                                                    <span className="flex-1"><strong className="text-white">Bluetooth Megaphone:</strong> Connect your PC to a Bluetooth speaker. Now your phone is a wireless mic for the whole party!</span>
+                                                    <span className="text-yellow-500 font-bold mt-0.5">🎤</span> 
+                                                    <span className="flex-1"><strong className="text-white">Interactive Seminars:</strong> Audience members scan your QR code to ask questions. No more running around passing a single microphone!</span>
                                                 </li>
                                                 <li className="flex items-start gap-3">
-                                                    <span className="text-yellow-500 font-bold mt-0.5">🎮</span> 
-                                                    <span className="flex-1"><strong className="text-white">Discord Rescue:</strong> Did your gaming headset mic just die? Route VoiceLink into Discord and keep playing!</span>
+                                                    <span className="text-yellow-500 font-bold mt-0.5">🏢</span> 
+                                                    <span className="flex-1"><strong className="text-white">Office Meetings:</strong> Only one conference room mic? Everyone can join via their phone so the host can hear the whole table clearly.</span>
                                                 </li>
                                                 <li className="flex items-start gap-3">
-                                                    <span className="text-yellow-500 font-bold mt-0.5">👶</span> 
-                                                    <span className="flex-1"><strong className="text-white">Quick Intercom:</strong> Leave a phone in another room and listen from your PC.</span>
+                                                    <span className="text-yellow-500 font-bold mt-0.5">🏫</span> 
+                                                    <span className="flex-1"><strong className="text-white">Classrooms & Events:</strong> Forgot the wireless mic? The teacher or event host can instantly project their voice to the main speaker system using their phone.</span>
                                                 </li>
                                             </ul>
                                         </div>
