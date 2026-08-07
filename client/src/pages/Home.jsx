@@ -115,16 +115,44 @@ export default function Home() {
                                     </div>
                                 </div>
                             )}
+                            
+                            {tutorialPage === 4 && (
+                                <div className="space-y-4">
+                                    <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-xl p-6 flex flex-col items-center text-left gap-4">
+                                        <div className="w-16 h-16 bg-gray-900 rounded-full flex items-center justify-center border-2 border-yellow-500 mx-auto">
+                                            <svg className="w-8 h-8 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"></path></svg>
+                                        </div>
+                                        <div className="w-full">
+                                            <h4 className="text-lg font-bold text-yellow-400 mb-3 text-center">Epic Use Cases</h4>
+                                            <ul className="text-gray-300 text-sm space-y-3">
+                                                <li className="flex items-start gap-3">
+                                                    <span className="text-yellow-500 font-bold mt-0.5">🔥</span> 
+                                                    <span className="flex-1"><strong className="text-white">Bluetooth Megaphone:</strong> Connect your PC to a Bluetooth speaker. Now your phone is a wireless mic for the whole party!</span>
+                                                </li>
+                                                <li className="flex items-start gap-3">
+                                                    <span className="text-yellow-500 font-bold mt-0.5">🎮</span> 
+                                                    <span className="flex-1"><strong className="text-white">Discord Rescue:</strong> Did your gaming headset mic just die? Route VoiceLink into Discord and keep playing!</span>
+                                                </li>
+                                                <li className="flex items-start gap-3">
+                                                    <span className="text-yellow-500 font-bold mt-0.5">👶</span> 
+                                                    <span className="flex-1"><strong className="text-white">Quick Intercom:</strong> Leave a phone in another room and listen from your PC.</span>
+                                                </li>
+                                            </ul>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
 
                             <div className="flex items-center justify-between mt-8">
                                 <div className="flex gap-2">
                                     <div className={`w-2.5 h-2.5 rounded-full ${tutorialPage === 1 ? 'bg-yellow-500' : 'bg-gray-600'}`}></div>
                                     <div className={`w-2.5 h-2.5 rounded-full ${tutorialPage === 2 ? 'bg-yellow-500' : 'bg-gray-600'}`}></div>
                                     <div className={`w-2.5 h-2.5 rounded-full ${tutorialPage === 3 ? 'bg-yellow-500' : 'bg-gray-600'}`}></div>
+                                    <div className={`w-2.5 h-2.5 rounded-full ${tutorialPage === 4 ? 'bg-yellow-500' : 'bg-gray-600'}`}></div>
                                 </div>
 
                                 <div className="flex gap-3">
-                                    {tutorialPage < 3 ? (
+                                    {tutorialPage < 4 ? (
                                         <button 
                                             onClick={() => setTutorialPage(tutorialPage + 1)} 
                                             className="bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-bold py-2.5 px-6 rounded-lg transition-colors"

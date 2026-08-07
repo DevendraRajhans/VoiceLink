@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+# Tells Google to index everything. Make sure to submit your sitemap to Google Search Console!
