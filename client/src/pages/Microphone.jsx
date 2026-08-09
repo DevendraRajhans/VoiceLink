@@ -40,13 +40,35 @@ export default function Microphone() {
     const isActiveInit = location.state?.isActive; 
     const username = location.state?.username || "Guest";
 
-    const [isMuted, setIsMuted] = useState(false);
+    const [isMuted, setIsMuted] = useState(true);
     const [status, setStatus] = useState("Waiting for Host...");
     const [errorMsg, setErrorMsg] = useState("");
+    const [volume, setVolume] = useState(0);
     
     const peerConnectionRef = useRef(null);
     const localStreamRef = useRef(null);
     const pendingCandidates = useRef([]);
+    const wakeLockRef = useRef(null);
+    const analyserRef = useRef(null);
+    const animationRef = useRef(null);
+
+    const requestWakeLock = async () => {
+        try {
+            if ('wakeLock' in navigator) {
+                wakeLockRef.current = await navigator.wakeLock.request('screen');
+            }
+        } catch (err) {
+            console.error(`Wake Lock error: ${err.name}, ${err.message}`);
+        }
+    };
+
+    const releaseWakeLock = () => {
+        if (wakeLockRef.current !== null) {
+            wakeLockRef.current.release().catch(() => {}).then(() => {
+                wakeLockRef.current = null;
+            });
+        }
+    };
 
     useEffect(() => {
         if (!sessionId || !hostId) {
@@ -61,13 +83,44 @@ export default function Microphone() {
                     audio: {
                         echoCancellation: true,
                         noiseSuppression: false,
-                        autoGainControl: false
+                        autoGainControl: true,
+                        googHighpassFilter: true, // Cuts out low-frequency rumbles
+                        googNoiseSuppression: true, // AI noise suppression
+                        googEchoCancellation: true, // Aggressive echo cancellation
+                        googTypingNoiseDetection: true // Cuts out sharp background snaps/typing
                     }, 
                     video: false 
                 });
                 localStreamRef.current = stream;
 
-                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: false });
+                const audioTrack = stream.getAudioTracks()[0];
+                if (audioTrack) {
+                    audioTrack.enabled = false;
+                }
+                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: true });
+
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const analyser = audioContext.createAnalyser();
+                analyser.fftSize = 256;
+                const source = audioContext.createMediaStreamSource(stream);
+                source.connect(analyser);
+                analyserRef.current = analyser;
+
+                const updateVolume = () => {
+                    if (analyserRef.current) {
+                        const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
+                        analyserRef.current.getByteFrequencyData(dataArray);
+                        let sum = 0;
+                        for (let i = 0; i < dataArray.length; i++) {
+                            sum += dataArray[i];
+                        }
+                        const average = sum / dataArray.length;
+                        const volPercentage = Math.min(100, Math.round((average / 255) * 100 * 2));
+                        setVolume(volPercentage);
+                    }
+                    animationRef.current = requestAnimationFrame(updateVolume);
+                };
+                updateVolume();
 
                 setStatus("Step 2: Connecting to Host...");
                 const pc = new RTCPeerConnection(rtcConfig);
@@ -87,6 +140,7 @@ export default function Microphone() {
                 pc.onconnectionstatechange = () => {
                     if (pc.connectionState === 'connected') {
                         setStatus("Live! Streaming Audio.");
+                        requestWakeLock();
                     } else if (pc.connectionState === 'failed') {
                         setStatus("WebRTC Connection Failed!");
                     }
@@ -168,12 +222,16 @@ export default function Microphone() {
         });
 
         return () => {
+            if (animationRef.current) {
+                cancelAnimationFrame(animationRef.current);
+            }
             if (localStreamRef.current) {
                 localStreamRef.current.getTracks().forEach(track => track.stop());
             }
             if (peerConnectionRef.current) {
                 peerConnectionRef.current.close();
             }
+            releaseWakeLock();
             pendingCandidates.current = [];
             socket.off("session:started");
             socket.off("webrtc:answer");
@@ -198,6 +256,7 @@ export default function Microphone() {
     };
 
     const handleLeave = () => {
+        releaseWakeLock();
         socket.emit("session:leave");
         navigate("/");
     };
@@ -227,6 +286,18 @@ export default function Microphone() {
                 {errorMsg && (
                     <div className="text-xs text-red-400 mb-6 bg-red-400/10 py-2 px-3 rounded-lg text-left break-words">
                         {errorMsg}
+                    </div>
+                )}
+
+                {(!isMuted && status.includes("Live")) && (
+                    <div className="w-full flex items-center gap-3 bg-gray-900/50 p-3 rounded-xl mb-6 border border-gray-700/50">
+                        <svg className="w-5 h-5 text-gray-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path></svg>
+                        <div className="h-3 flex-1 bg-gray-800 rounded-full overflow-hidden">
+                            <div 
+                                className="h-full bg-yellow-400 rounded-full transition-all duration-75"
+                                style={{ width: `${Math.max(4, volume)}%` }}
+                            ></div>
+                        </div>
                     </div>
                 )}
 
