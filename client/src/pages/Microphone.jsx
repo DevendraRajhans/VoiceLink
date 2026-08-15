@@ -82,7 +82,7 @@ export default function Microphone() {
                 const stream = await navigator.mediaDevices.getUserMedia({ 
                     audio: {
                         echoCancellation: true,
-                        noiseSuppression: false,
+                        noiseSuppression: true,
                         autoGainControl: true,
                         googHighpassFilter: true, // Cuts out low-frequency rumbles
                         googNoiseSuppression: true, // AI noise suppression
