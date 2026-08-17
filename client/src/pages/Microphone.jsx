@@ -51,6 +51,10 @@ export default function Microphone() {
     const wakeLockRef = useRef(null);
     const analyserRef = useRef(null);
     const animationRef = useRef(null);
+    const gainNodeRef = useRef(null);
+    const audioContextRef = useRef(null);
+    const mutedRef = useRef(true);
+    const rawStreamRef = useRef(null);
 
     const requestWakeLock = async () => {
         try {
@@ -91,20 +95,29 @@ export default function Microphone() {
                     }, 
                     video: false 
                 });
-                localStreamRef.current = stream;
-
-                const audioTrack = stream.getAudioTracks()[0];
-                if (audioTrack) {
-                    audioTrack.enabled = false;
-                }
-                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: true });
+                rawStreamRef.current = stream;
 
                 const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                audioContextRef.current = audioContext;
+                
+                const source = audioContext.createMediaStreamSource(stream);
                 const analyser = audioContext.createAnalyser();
                 analyser.fftSize = 256;
-                const source = audioContext.createMediaStreamSource(stream);
                 source.connect(analyser);
                 analyserRef.current = analyser;
+
+                const gainNode = audioContext.createGain();
+                gainNode.gain.value = 0; // Muted by default
+                gainNodeRef.current = gainNode;
+
+                const destination = audioContext.createMediaStreamDestination();
+                source.connect(gainNode);
+                gainNode.connect(destination);
+
+                const processedStream = destination.stream;
+                localStreamRef.current = processedStream; // WebRTC sends this
+
+                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: true });
 
                 const updateVolume = () => {
                     if (analyserRef.current) {
@@ -117,6 +130,19 @@ export default function Microphone() {
                         const average = sum / dataArray.length;
                         const volPercentage = Math.min(100, Math.round((average / 255) * 100 * 2));
                         setVolume(volPercentage);
+
+                        // --- AI NOISE GATE LOGIC ---
+                        if (!mutedRef.current && gainNodeRef.current && audioContextRef.current) {
+                            const NOISE_GATE_THRESHOLD = 8; // Ignore ambient room echo
+                            
+                            if (volPercentage > NOISE_GATE_THRESHOLD) {
+                                // User speaking: Open mic
+                                gainNodeRef.current.gain.setTargetAtTime(1, audioContextRef.current.currentTime, 0.05);
+                            } else {
+                                // Quiet: Close mic to stop feedback loop
+                                gainNodeRef.current.gain.setTargetAtTime(0, audioContextRef.current.currentTime, 0.3);
+                            }
+                        }
                     }
                     animationRef.current = requestAnimationFrame(updateVolume);
                 };
@@ -126,7 +152,7 @@ export default function Microphone() {
                 const pc = new RTCPeerConnection(rtcConfig);
                 peerConnectionRef.current = pc;
 
-                stream.getTracks().forEach(track => pc.addTrack(track, stream));
+                processedStream.getTracks().forEach(track => pc.addTrack(track, processedStream));
 
                 pc.onicecandidate = (event) => {
                     if (event.candidate) {
@@ -198,17 +224,12 @@ export default function Microphone() {
         });
 
         socket.on("session:mute_remote", () => {
-            setIsMuted(prev => {
-                const newMuteState = !prev; 
-                if (localStreamRef.current) {
-                    const audioTrack = localStreamRef.current.getAudioTracks()[0];
-                    if (audioTrack) {
-                        audioTrack.enabled = !newMuteState; 
-                        socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: newMuteState });
-                    }
-                }
-                return newMuteState;
-            });
+            mutedRef.current = !mutedRef.current;
+            setIsMuted(mutedRef.current);
+            if (mutedRef.current && gainNodeRef.current && audioContextRef.current) {
+                gainNodeRef.current.gain.setTargetAtTime(0, audioContextRef.current.currentTime, 0.01);
+            }
+            socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: mutedRef.current });
         });
 
         socket.on("session:kicked", () => {
@@ -228,6 +249,12 @@ export default function Microphone() {
             if (localStreamRef.current) {
                 localStreamRef.current.getTracks().forEach(track => track.stop());
             }
+            if (rawStreamRef.current) {
+                rawStreamRef.current.getTracks().forEach(track => track.stop());
+            }
+            if (audioContextRef.current) {
+                audioContextRef.current.close();
+            }
             if (peerConnectionRef.current) {
                 peerConnectionRef.current.close();
             }
@@ -243,16 +270,12 @@ export default function Microphone() {
     }, [sessionId, hostId, isActiveInit, navigate]);
 
     const toggleMute = () => {
-        if (localStreamRef.current) {
-            const audioTrack = localStreamRef.current.getAudioTracks()[0];
-            if (audioTrack) {
-                audioTrack.enabled = !audioTrack.enabled;
-                const newMuteState = !audioTrack.enabled;
-                setIsMuted(newMuteState);
-                
-                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: newMuteState });
-            }
+        mutedRef.current = !mutedRef.current;
+        setIsMuted(mutedRef.current);
+        if (mutedRef.current && gainNodeRef.current && audioContextRef.current) {
+            gainNodeRef.current.gain.setTargetAtTime(0, audioContextRef.current.currentTime, 0.01);
         }
+        socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: mutedRef.current });
     };
 
     const handleLeave = () => {
