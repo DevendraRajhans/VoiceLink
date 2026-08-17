@@ -44,6 +44,8 @@ export default function Microphone() {
     const [status, setStatus] = useState("Waiting for Host...");
     const [errorMsg, setErrorMsg] = useState("");
     const [volume, setVolume] = useState(0);
+    const [threshold, setThreshold] = useState(15);
+    const thresholdRef = useRef(15);
     
     const peerConnectionRef = useRef(null);
     const localStreamRef = useRef(null);
@@ -133,14 +135,12 @@ export default function Microphone() {
 
                         // --- AI NOISE GATE LOGIC ---
                         if (!mutedRef.current && gainNodeRef.current && audioContextRef.current) {
-                            const NOISE_GATE_THRESHOLD = 8; // Ignore ambient room echo
-                            
-                            if (volPercentage > NOISE_GATE_THRESHOLD) {
-                                // User speaking: Open mic
-                                gainNodeRef.current.gain.setTargetAtTime(1, audioContextRef.current.currentTime, 0.05);
+                            if (volPercentage > thresholdRef.current) {
+                                // User speaking: Open mic instantly
+                                gainNodeRef.current.gain.setTargetAtTime(1, audioContextRef.current.currentTime, 0.01);
                             } else {
-                                // Quiet: Close mic to stop feedback loop
-                                gainNodeRef.current.gain.setTargetAtTime(0, audioContextRef.current.currentTime, 0.3);
+                                // Quiet: Close mic INSTANTLY (0.01s) to ruthlessly cut off room echo
+                                gainNodeRef.current.gain.setTargetAtTime(0, audioContextRef.current.currentTime, 0.01);
                             }
                         }
                     }
@@ -270,6 +270,9 @@ export default function Microphone() {
     }, [sessionId, hostId, isActiveInit, navigate]);
 
     const toggleMute = () => {
+        if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+            audioContextRef.current.resume();
+        }
         mutedRef.current = !mutedRef.current;
         setIsMuted(mutedRef.current);
         if (mutedRef.current && gainNodeRef.current && audioContextRef.current) {
@@ -323,6 +326,27 @@ export default function Microphone() {
                         </div>
                     </div>
                 )}
+
+                <div className="mt-2 mb-6 w-full text-left">
+                    <label className="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2 flex justify-between">
+                        <span>Noise Gate (Anti-Echo)</span>
+                        <span className="text-yellow-500">{threshold}%</span>
+                    </label>
+                    <input 
+                        type="range" 
+                        min="2" max="60" 
+                        value={threshold} 
+                        onChange={(e) => {
+                            const val = Number(e.target.value);
+                            setThreshold(val);
+                            thresholdRef.current = val;
+                        }}
+                        className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-yellow-500"
+                    />
+                    <p className="text-gray-500 text-[10px] mt-2 leading-tight">
+                        Increase slider until the background echo stops. If your voice cuts out, lower it.
+                    </p>
+                </div>
 
                 <div className="flex gap-3 sm:gap-4">
                     <button 

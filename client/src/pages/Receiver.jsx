@@ -4,11 +4,44 @@ import socket from "../socket/socket.js";
 
 const AudioPlayer = ({ stream }) => {
     const audioRef = useRef(null);
+    const audioContextRef = useRef(null);
+    
     useEffect(() => {
         if (audioRef.current && stream) {
-            audioRef.current.srcObject = stream;
+            // Clean up existing context if stream changes
+            if (audioContextRef.current) {
+                audioContextRef.current.close();
+            }
+            
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            audioContextRef.current = audioContext;
+            
+            const source = audioContext.createMediaStreamSource(stream);
+            const compressor = audioContext.createDynamicsCompressor();
+            
+            // Ultra-Aggressive Brickwall Limiter (Stops Acoustic Feedback Screeching)
+            compressor.threshold.value = -15; // Start crushing volume at -15dB
+            compressor.knee.value = 5;
+            compressor.ratio.value = 20; // 20:1 ratio (brickwall limit)
+            compressor.attack.value = 0.001; // React instantly (1ms)
+            compressor.release.value = 0.1; // Fast release
+            
+            const destination = audioContext.createMediaStreamDestination();
+            
+            source.connect(compressor);
+            compressor.connect(destination);
+            
+            audioRef.current.srcObject = destination.stream;
         }
+        
+        return () => {
+            if (audioContextRef.current) {
+                audioContextRef.current.close().catch(() => {});
+                audioContextRef.current = null;
+            }
+        };
     }, [stream]);
+    
     return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
 };
 
