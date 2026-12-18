@@ -3,58 +3,40 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import socket from "../socket/socket.js";
 import { rtcConfig } from "../config/webrtc.js";
 
-const AudioPlayer = ({ stream, getAudioContext, onAudioStateChange }) => {
-    const rawAudioRef = useRef(null);
+const AudioPlayer = ({ stream, volume, playTrigger, onPlaybackBlocked }) => {
+    const audioRef = useRef(null);
 
     useEffect(() => {
-        const rawAudio = rawAudioRef.current;
-        if (!rawAudio || !stream) return;
+        const audio = audioRef.current;
+        if (!audio || !stream) return;
 
-        // Chromium bug workaround: a remote WebRTC MediaStream must be attached
-        // to an <audio> element (even muted) so the browser pulls/decodes frames
-        // before feeding the stream into Web Audio's createMediaStreamSource.
-        rawAudio.srcObject = stream;
-        rawAudio.muted = true;
-        rawAudio.play().catch(() => {});
+        // Direct native <audio> playback — bypasses Web Audio entirely so Chrome,
+        // Safari, Edge, and Firefox always decode and output the WebRTC stream.
+        audio.srcObject = stream;
+        audio.muted = false;
 
-        const audioContext = getAudioContext();
-        if (!audioContext) {
-            return () => {
-                rawAudio.srcObject = null;
-            };
+        const playPromise = audio.play();
+        if (playPromise !== undefined) {
+            playPromise
+                .then(() => onPlaybackBlocked(false))
+                .catch((err) => {
+                    console.warn("Audio autoplay blocked:", err);
+                    onPlaybackBlocked(true);
+                });
         }
 
-        const source = audioContext.createMediaStreamSource(stream);
-        const compressor = audioContext.createDynamicsCompressor();
-
-        // Brickwall limiter to prevent acoustic feedback screeching
-        compressor.threshold.value = -15;
-        compressor.knee.value = 5;
-        compressor.ratio.value = 20;
-        compressor.attack.value = 0.001;
-        compressor.release.value = 0.1;
-
-        source.connect(compressor);
-        compressor.connect(audioContext.destination);
-
-        const syncState = () => {
-            onAudioStateChange(audioContext.state !== "running");
-        };
-
-        audioContext.resume().then(syncState).catch(syncState);
-
         return () => {
-            try {
-                source.disconnect();
-                compressor.disconnect();
-            } catch {
-                // Ignore disconnect errors during teardown
-            }
-            rawAudio.srcObject = null;
+            audio.srcObject = null;
         };
-    }, [stream, getAudioContext, onAudioStateChange]);
+    }, [stream, playTrigger, onPlaybackBlocked]);
 
-    return <audio ref={rawAudioRef} autoPlay playsInline muted className="hidden" />;
+    useEffect(() => {
+        if (audioRef.current) {
+            audioRef.current.volume = volume;
+        }
+    }, [volume]);
+
+    return <audio ref={audioRef} autoPlay playsInline className="hidden" />;
 };
 
 export default function Receiver() {
@@ -70,19 +52,13 @@ export default function Receiver() {
     const [streams, setStreams] = useState({});
     const [muteStates, setMuteStates] = useState({});
     const [connectionStates, setConnectionStates] = useState({});
-    const [audioBlocked, setAudioBlocked] = useState(false);
+    const [audioStats, setAudioStats] = useState({});
+    const [playbackBlocked, setPlaybackBlocked] = useState(false);
+    const [outputVolume, setOutputVolume] = useState(1);
+    const [playTrigger, setPlayTrigger] = useState(0);
 
     const peerConnections = useRef({});
     const pendingCandidates = useRef({});
-    const audioContextRef = useRef(null);
-
-    const getAudioContext = useCallback(() => {
-        if (!audioContextRef.current || audioContextRef.current.state === "closed") {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            audioContextRef.current = new AudioCtx();
-        }
-        return audioContextRef.current;
-    }, []);
 
     const cleanupParticipant = useCallback((participantId) => {
         setParticipants((prev) => {
@@ -96,6 +72,11 @@ export default function Receiver() {
             return next;
         });
         setConnectionStates((prev) => {
+            const next = { ...prev };
+            delete next[participantId];
+            return next;
+        });
+        setAudioStats((prev) => {
             const next = { ...prev };
             delete next[participantId];
             return next;
@@ -116,30 +97,54 @@ export default function Receiver() {
         });
     }, []);
 
-    const enableAudio = useCallback(async () => {
-        const ctx = getAudioContext();
-        try {
-            if (ctx.state === "suspended") {
-                await ctx.resume();
+    const enableSound = useCallback(() => {
+        setPlayTrigger((n) => n + 1);
+    }, []);
+
+    // Poll WebRTC inbound-rtp stats so the host has live proof of incoming audio
+    useEffect(() => {
+        const interval = setInterval(async () => {
+            const entries = Object.entries(peerConnections.current);
+            if (entries.length === 0) return;
+
+            const updates = {};
+            await Promise.all(
+                entries.map(async ([participantId, pc]) => {
+                    try {
+                        const stats = await pc.getStats();
+                        let bytesReceived = 0;
+                        let audioLevel = 0;
+                        stats.forEach((report) => {
+                            if (report.type === "inbound-rtp" && report.kind === "audio") {
+                                bytesReceived = report.bytesReceived || 0;
+                                if (typeof report.audioLevel === "number") {
+                                    audioLevel = report.audioLevel;
+                                }
+                            }
+                        });
+                        updates[participantId] = {
+                            bytesReceived,
+                            level: Math.min(100, Math.round(audioLevel * 100 * 2.5)),
+                        };
+                    } catch {
+                        // Peer connection may have closed mid-poll
+                    }
+                })
+            );
+
+            if (Object.keys(updates).length > 0) {
+                setAudioStats((prev) => ({ ...prev, ...updates }));
             }
-            setAudioBlocked(ctx.state !== "running");
-        } catch {
-            setAudioBlocked(true);
-        }
-    }, [getAudioContext]);
+        }, 300);
+
+        return () => clearInterval(interval);
+    }, []);
 
     useEffect(() => {
         if (!sessionId) {
             navigate("/");
             return;
         }
-
-        const ctx = getAudioContext();
-        const handleStateChange = () => {
-            setAudioBlocked(ctx.state !== "running");
-        };
-        ctx.addEventListener("statechange", handleStateChange);
-        ctx.resume().then(handleStateChange).catch(handleStateChange);
 
         const pcs = peerConnections.current;
         const candidates = pendingCandidates.current;
@@ -238,10 +243,6 @@ export default function Receiver() {
             Object.keys(pcs).forEach((key) => delete pcs[key]);
             Object.keys(candidates).forEach((key) => delete candidates[key]);
 
-            ctx.removeEventListener("statechange", handleStateChange);
-            ctx.close().catch(() => {});
-            audioContextRef.current = null;
-
             socket.off("participant:joined");
             socket.off("webrtc:offer");
             socket.off("webrtc:answer");
@@ -249,7 +250,7 @@ export default function Receiver() {
             socket.off("webrtc:mute_status");
             socket.off("participant:left");
         };
-    }, [sessionId, navigate, cleanupParticipant, getAudioContext]);
+    }, [sessionId, navigate, cleanupParticipant]);
 
     const handleLeave = () => {
         socket.emit("session:leave");
@@ -267,7 +268,7 @@ export default function Receiver() {
     return (
         <div
             onClick={() => {
-                if (audioBlocked) enableAudio();
+                if (playbackBlocked) enableSound();
             }}
             className="flex flex-col min-h-screen justify-start items-center px-4 py-8 overflow-y-auto w-full"
         >
@@ -275,15 +276,16 @@ export default function Receiver() {
                 <AudioPlayer
                     key={id}
                     stream={stream}
-                    getAudioContext={getAudioContext}
-                    onAudioStateChange={setAudioBlocked}
+                    volume={outputVolume}
+                    playTrigger={playTrigger}
+                    onPlaybackBlocked={setPlaybackBlocked}
                 />
             ))}
 
             <div className="w-full max-w-3xl flex flex-col gap-6">
-                {audioBlocked && (
+                {playbackBlocked && (
                     <button
-                        onClick={enableAudio}
+                        onClick={enableSound}
                         className="w-full bg-yellow-500 hover:bg-yellow-400 text-gray-900 font-bold py-3.5 px-6 rounded-2xl shadow-lg transition-all animate-pulse"
                     >
                         Audio Output Paused by Browser — Click Here to Enable Sound
@@ -291,20 +293,40 @@ export default function Receiver() {
                 )}
 
                 {/* Header Card */}
-                <div className="bg-gray-800 p-6 sm:p-8 rounded-[2rem] border border-gray-700 shadow-2xl relative overflow-hidden flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6">
+                <div className="bg-gray-800 p-6 sm:p-8 rounded-[2rem] border border-gray-700 shadow-2xl relative overflow-hidden flex flex-col gap-5">
                     <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-yellow-400 to-amber-500"></div>
-                    <div className="text-left w-full sm:w-auto">
-                        <h2 className="text-2xl sm:text-3xl font-bold mb-2 tracking-tight">Audio Receiver</h2>
-                        <p className="text-gray-400 text-sm sm:text-base">
-                            Room <span className="font-mono text-white bg-gray-900 px-2 py-1 rounded ml-1">{sessionId}</span>
-                        </p>
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+                        <div className="text-left w-full sm:w-auto">
+                            <h2 className="text-2xl sm:text-3xl font-bold mb-2 tracking-tight">Audio Receiver</h2>
+                            <p className="text-gray-400 text-sm sm:text-base">
+                                Room <span className="font-mono text-white bg-gray-900 px-2 py-1 rounded ml-1">{sessionId}</span>
+                            </p>
+                        </div>
+                        <button
+                            onClick={handleLeave}
+                            className="w-full sm:w-auto bg-red-600/20 hover:bg-red-600 text-red-500 hover:text-white border border-red-500/50 font-bold py-3 px-6 rounded-xl transition-all whitespace-nowrap"
+                        >
+                            End Session
+                        </button>
                     </div>
-                    <button
-                        onClick={handleLeave}
-                        className="w-full sm:w-auto bg-red-600/20 hover:bg-red-600 text-red-500 hover:text-white border border-red-500/50 font-bold py-3 px-6 rounded-xl transition-all whitespace-nowrap"
-                    >
-                        End Session
-                    </button>
+
+                    <div className="flex items-center gap-3 bg-gray-900/50 px-4 py-2.5 rounded-xl border border-gray-700/50">
+                        <span className="text-xs font-bold uppercase tracking-wider text-gray-400 shrink-0">
+                            Output Volume
+                        </span>
+                        <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.05"
+                            value={outputVolume}
+                            onChange={(e) => setOutputVolume(Number(e.target.value))}
+                            className="flex-1 h-1.5 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-yellow-500"
+                        />
+                        <span className="text-xs font-mono text-yellow-400 w-10 text-right">
+                            {Math.round(outputVolume * 100)}%
+                        </span>
+                    </div>
                 </div>
 
                 {/* Participant List */}
@@ -318,13 +340,16 @@ export default function Receiver() {
                             {Array.from(participants.values()).map((p) => {
                                 const stream = streams[p.participantId];
                                 const isMuted = muteStates[p.participantId] ?? true;
+                                const stat = audioStats[p.participantId];
+                                const kbReceived = stat ? (stat.bytesReceived / 1024).toFixed(1) : "0.0";
+                                const level = stat?.level ?? 0;
 
                                 return (
                                     <div
                                         key={p.participantId}
-                                        className="flex flex-col sm:flex-row sm:items-center gap-4 bg-gray-800 p-5 rounded-2xl border border-gray-700 shadow-lg"
+                                        className="flex flex-col gap-4 bg-gray-800 p-5 rounded-2xl border border-gray-700 shadow-lg"
                                     >
-                                        <div className="flex items-center gap-4 w-full sm:w-auto flex-1 min-w-0">
+                                        <div className="flex items-center gap-4 min-w-0">
                                             <div
                                                 className={`w-12 h-12 rounded-full flex items-center justify-center shrink-0 ${
                                                     isMuted
@@ -361,16 +386,29 @@ export default function Receiver() {
 
                                             <div className="flex-1 min-w-0">
                                                 <h3 className="font-bold text-lg truncate">{p.username}</h3>
-                                                <p className="text-xs sm:text-sm text-gray-500 truncate">
+                                                <p className="text-xs sm:text-sm text-gray-400">
                                                     {getStatusLabel(p.participantId, isMuted, stream)}
                                                 </p>
                                             </div>
                                         </div>
 
-                                        <div className="flex gap-2 w-full sm:w-auto shrink-0 mt-3 sm:mt-0">
+                                        {/* Incoming audio level meter & received bytes */}
+                                        <div className="flex items-center gap-3 bg-gray-900/50 px-3 py-2 rounded-xl border border-gray-700/50">
+                                            <div className="h-2.5 flex-1 bg-gray-800 rounded-full overflow-hidden">
+                                                <div
+                                                    className="h-full bg-yellow-400 rounded-full transition-all duration-150"
+                                                    style={{ width: `${Math.max(0, level)}%` }}
+                                                ></div>
+                                            </div>
+                                            <span className="text-[11px] font-mono text-gray-400 shrink-0">
+                                                {kbReceived} KB
+                                            </span>
+                                        </div>
+
+                                        <div className="flex gap-2 w-full">
                                             <button
                                                 onClick={() => socket.emit("session:mute_remote", { targetId: p.participantId })}
-                                                className={`flex-1 sm:flex-none px-4 py-2.5 sm:py-2 rounded-xl text-sm font-bold transition-all ${
+                                                className={`flex-1 px-4 py-2.5 rounded-xl text-sm font-bold transition-all ${
                                                     isMuted
                                                         ? "bg-gray-700 hover:bg-gray-600 text-white"
                                                         : "bg-yellow-500/20 hover:bg-yellow-500 text-yellow-500 hover:text-gray-900 border border-yellow-500/30 hover:border-yellow-500"
@@ -394,7 +432,7 @@ export default function Receiver() {
                                                         cleanupParticipant(p.participantId);
                                                     }
                                                 }}
-                                                className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 bg-red-600/20 hover:bg-red-600 text-red-500 hover:text-white border border-red-500/30 rounded-xl text-sm font-bold transition-all"
+                                                className="flex-1 px-4 py-2.5 bg-red-600/20 hover:bg-red-600 text-red-500 hover:text-white border border-red-500/30 rounded-xl text-sm font-bold transition-all"
                                             >
                                                 Kick
                                             </button>

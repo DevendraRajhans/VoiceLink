@@ -19,13 +19,14 @@ export default function Microphone() {
         isActiveInit ? "Step 1: Requesting Microphone..." : "Waiting for Host to start the session..."
     );
     const [errorMsg, setErrorMsg] = useState("");
-    const [audioSuspended, setAudioSuspended] = useState(false);
     const [volume, setVolume] = useState(0);
     const [threshold, setThreshold] = useState(0);
     const thresholdRef = useRef(0);
 
     const peerConnectionRef = useRef(null);
-    const localStreamRef = useRef(null);
+    const audioSenderRef = useRef(null);
+    const rawStreamRef = useRef(null);
+    const processedStreamRef = useRef(null);
     const pendingCandidates = useRef([]);
     const wakeLockRef = useRef(null);
     const analyserRef = useRef(null);
@@ -33,9 +34,9 @@ export default function Microphone() {
     const gainNodeRef = useRef(null);
     const audioContextRef = useRef(null);
     const mutedRef = useRef(true);
-    const rawStreamRef = useRef(null);
     const gateHoldUntilRef = useRef(0);
     const hasInitializedRef = useRef(false);
+    const usingProcessedTrackRef = useRef(false);
 
     const requestWakeLock = async () => {
         try {
@@ -58,29 +59,54 @@ export default function Microphone() {
         }
     }, []);
 
-    const applyGainState = useCallback(() => {
+    // Switch seamlessly between the direct raw mic track (default, most reliable)
+    // and the Web Audio noise-gated track (only when threshold > 0).
+    const syncOutgoingTrack = useCallback(async () => {
+        const sender = audioSenderRef.current;
+        const rawTrack = rawStreamRef.current?.getAudioTracks()[0];
+        const processedTrack = processedStreamRef.current?.getAudioTracks()[0];
         const gainNode = gainNodeRef.current;
         const ctx = audioContextRef.current;
-        if (!gainNode || !ctx) return;
 
-        if (mutedRef.current) {
-            gainNode.gain.setTargetAtTime(0, ctx.currentTime, 0.01);
-        } else if (thresholdRef.current === 0) {
-            // Keep gain open continuously when noise gate is disabled (works even with screen locked)
-            gainNode.gain.setTargetAtTime(1, ctx.currentTime, 0.01);
+        const wantGate = thresholdRef.current > 0;
+
+        if (wantGate && ctx && ctx.state === "suspended") {
+            ctx.resume().catch(() => {});
+        }
+
+        if (rawTrack) {
+            rawTrack.enabled = !mutedRef.current;
+        }
+        if (processedTrack) {
+            processedTrack.enabled = !mutedRef.current;
+        }
+        if (gainNode && ctx) {
+            gainNode.gain.setTargetAtTime(mutedRef.current || wantGate ? 0 : 1, ctx.currentTime, 0.01);
+        }
+
+        if (sender) {
+            if (wantGate && processedTrack && !usingProcessedTrackRef.current) {
+                try {
+                    await sender.replaceTrack(processedTrack);
+                    usingProcessedTrackRef.current = true;
+                } catch (err) {
+                    console.error("Failed to enable noise gate track:", err);
+                }
+            } else if (!wantGate && rawTrack && usingProcessedTrackRef.current) {
+                try {
+                    await sender.replaceTrack(rawTrack);
+                    usingProcessedTrackRef.current = false;
+                } catch (err) {
+                    console.error("Failed to restore direct mic track:", err);
+                }
+            }
         }
     }, []);
 
     const resumeAudioIfNeeded = useCallback(async () => {
         const ctx = audioContextRef.current;
-        if (!ctx) return;
-        try {
-            if (ctx.state === "suspended") {
-                await ctx.resume();
-            }
-            setAudioSuspended(ctx.state !== "running");
-        } catch {
-            setAudioSuspended(true);
+        if (ctx && ctx.state === "suspended") {
+            ctx.resume().catch(() => {});
         }
     }, []);
 
@@ -121,69 +147,87 @@ export default function Microphone() {
 
                 rawStreamRef.current = stream;
 
-                const AudioCtx = window.AudioContext || window.webkitAudioContext;
-                const audioContext = new AudioCtx();
-                audioContextRef.current = audioContext;
-                audioContext.onstatechange = () => {
-                    setAudioSuspended(audioContext.state !== "running");
-                };
-                setAudioSuspended(audioContext.state !== "running");
+                const rawTrack = stream.getAudioTracks()[0];
+                if (rawTrack) {
+                    rawTrack.enabled = !mutedRef.current;
+                }
 
-                const source = audioContext.createMediaStreamSource(stream);
-                const analyser = audioContext.createAnalyser();
-                analyser.fftSize = 256;
-                source.connect(analyser);
-                analyserRef.current = analyser;
+                // Passive Web Audio graph for the local volume bar & optional noise gate
+                try {
+                    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                    const audioContext = new AudioCtx();
+                    audioContextRef.current = audioContext;
 
-                const gainNode = audioContext.createGain();
-                gainNode.gain.value = mutedRef.current ? 0 : 1;
-                gainNodeRef.current = gainNode;
+                    const source = audioContext.createMediaStreamSource(stream);
+                    const analyser = audioContext.createAnalyser();
+                    analyser.fftSize = 256;
+                    source.connect(analyser);
+                    analyserRef.current = analyser;
 
-                const destination = audioContext.createMediaStreamDestination();
-                source.connect(gainNode);
-                gainNode.connect(destination);
+                    const gainNode = audioContext.createGain();
+                    gainNode.gain.value = 1;
+                    gainNodeRef.current = gainNode;
 
-                const processedStream = destination.stream;
-                localStreamRef.current = processedStream;
+                    const destination = audioContext.createMediaStreamDestination();
+                    source.connect(gainNode);
+                    gainNode.connect(destination);
+                    processedStreamRef.current = destination.stream;
 
-                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: mutedRef.current });
+                    const dataArray = new Uint8Array(analyser.fftSize);
+                    const updateVolume = () => {
+                        if (cancelled) return;
+                        if (analyserRef.current) {
+                            analyserRef.current.getByteTimeDomainData(dataArray);
+                            let sumSquares = 0;
+                            for (let i = 0; i < dataArray.length; i++) {
+                                const normalized = (dataArray[i] - 128) / 128;
+                                sumSquares += normalized * normalized;
+                            }
+                            const rms = Math.sqrt(sumSquares / dataArray.length);
+                            const volPercentage = Math.min(100, Math.round(rms * 250));
+                            setVolume(volPercentage);
 
-                const dataArray = new Uint8Array(analyser.fftSize);
-                const updateVolume = () => {
-                    if (cancelled) return;
-                    if (analyserRef.current) {
-                        // Use time-domain RMS so human speech levels register accurately
-                        analyserRef.current.getByteTimeDomainData(dataArray);
-                        let sumSquares = 0;
-                        for (let i = 0; i < dataArray.length; i++) {
-                            const normalized = (dataArray[i] - 128) / 128;
-                            sumSquares += normalized * normalized;
-                        }
-                        const rms = Math.sqrt(sumSquares / dataArray.length);
-                        const volPercentage = Math.min(100, Math.round(rms * 250));
-                        setVolume(volPercentage);
-
-                        if (!mutedRef.current && gainNodeRef.current && audioContextRef.current) {
-                            const now = performance.now();
-                            if (thresholdRef.current === 0) {
-                                gainNodeRef.current.gain.setTargetAtTime(1, audioContextRef.current.currentTime, 0.01);
-                            } else if (volPercentage >= thresholdRef.current) {
-                                gateHoldUntilRef.current = now + GATE_HOLD_MS;
-                                gainNodeRef.current.gain.setTargetAtTime(1, audioContextRef.current.currentTime, 0.01);
-                            } else if (now > gateHoldUntilRef.current) {
-                                gainNodeRef.current.gain.setTargetAtTime(0, audioContextRef.current.currentTime, 0.03);
+                            if (
+                                usingProcessedTrackRef.current &&
+                                !mutedRef.current &&
+                                gainNodeRef.current &&
+                                audioContextRef.current
+                            ) {
+                                const now = performance.now();
+                                if (volPercentage >= thresholdRef.current) {
+                                    gateHoldUntilRef.current = now + GATE_HOLD_MS;
+                                    gainNodeRef.current.gain.setTargetAtTime(
+                                        1,
+                                        audioContextRef.current.currentTime,
+                                        0.01
+                                    );
+                                } else if (now > gateHoldUntilRef.current) {
+                                    gainNodeRef.current.gain.setTargetAtTime(
+                                        0,
+                                        audioContextRef.current.currentTime,
+                                        0.03
+                                    );
+                                }
                             }
                         }
-                    }
-                    animationRef.current = requestAnimationFrame(updateVolume);
-                };
-                updateVolume();
+                        animationRef.current = requestAnimationFrame(updateVolume);
+                    };
+                    updateVolume();
+                } catch (audioErr) {
+                    console.warn("Web Audio visualizer unavailable, continuing with direct mic:", audioErr);
+                }
+
+                socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: mutedRef.current });
 
                 setStatus("Step 2: Connecting to Host...");
                 const pc = new RTCPeerConnection(rtcConfig);
                 peerConnectionRef.current = pc;
 
-                processedStream.getTracks().forEach((track) => pc.addTrack(track, processedStream));
+                // Send the RAW microphone track directly — bypasses Web Audio entirely by default
+                if (rawTrack) {
+                    audioSenderRef.current = pc.addTrack(rawTrack, stream);
+                    usingProcessedTrackRef.current = false;
+                }
 
                 pc.onicecandidate = (event) => {
                     if (event.candidate) {
@@ -227,7 +271,6 @@ export default function Microphone() {
             socket.on("session:started", () => {
                 initializeWebRTC();
             });
-            // Guard against race condition where host started before this page mounted
             socket.emit("session:check_status", { sessionId });
         }
 
@@ -272,7 +315,7 @@ export default function Microphone() {
             if (!mutedRef.current) {
                 await resumeAudioIfNeeded();
             }
-            applyGainState();
+            await syncOutgoingTrack();
             socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: mutedRef.current });
         });
 
@@ -291,14 +334,15 @@ export default function Microphone() {
             if (animationRef.current) {
                 cancelAnimationFrame(animationRef.current);
             }
-            if (localStreamRef.current) {
-                localStreamRef.current.getTracks().forEach((track) => track.stop());
+            if (processedStreamRef.current) {
+                processedStreamRef.current.getTracks().forEach((track) => track.stop());
+                processedStreamRef.current = null;
             }
             if (rawStreamRef.current) {
                 rawStreamRef.current.getTracks().forEach((track) => track.stop());
+                rawStreamRef.current = null;
             }
             if (audioContextRef.current) {
-                audioContextRef.current.onstatechange = null;
                 audioContextRef.current.close().catch(() => {});
                 audioContextRef.current = null;
             }
@@ -306,6 +350,7 @@ export default function Microphone() {
                 peerConnectionRef.current.close();
                 peerConnectionRef.current = null;
             }
+            audioSenderRef.current = null;
             releaseWakeLock();
             pendingCandidates.current = [];
             socket.off("session:started");
@@ -315,13 +360,13 @@ export default function Microphone() {
             socket.off("session:kicked");
             socket.off("session:destroyed");
         };
-    }, [sessionId, hostId, isActiveInit, navigate, handleLeave, releaseWakeLock, resumeAudioIfNeeded, applyGainState]);
+    }, [sessionId, hostId, isActiveInit, navigate, handleLeave, releaseWakeLock, resumeAudioIfNeeded, syncOutgoingTrack]);
 
     const toggleMute = async () => {
         await resumeAudioIfNeeded();
         mutedRef.current = !mutedRef.current;
         setIsMuted(mutedRef.current);
-        applyGainState();
+        await syncOutgoingTrack();
         socket.emit("webrtc:mute_status", { targetId: hostId, isMuted: mutedRef.current });
     };
 
@@ -376,15 +421,6 @@ export default function Microphone() {
                     {status}
                 </div>
 
-                {audioSuspended && !isMuted && (
-                    <button
-                        onClick={resumeAudioIfNeeded}
-                        className="w-full text-xs text-gray-900 font-bold mb-6 bg-yellow-500 hover:bg-yellow-400 py-2.5 px-3 rounded-lg transition-all"
-                    >
-                        Microphone Audio Paused — Tap to Activate
-                    </button>
-                )}
-
                 {errorMsg && (
                     <div className="text-xs text-red-400 mb-6 bg-red-400/10 py-2 px-3 rounded-lg text-left break-words">
                         {errorMsg}
@@ -412,8 +448,8 @@ export default function Microphone() {
 
                 <div className="mt-2 mb-6 w-full text-left">
                     <label className="text-gray-400 text-[10px] font-bold uppercase tracking-wider mb-2 flex justify-between">
-                        <span>Noise Gate (Anti-Echo)</span>
-                        <span className="text-yellow-500">{threshold === 0 ? "Off" : `${threshold}%`}</span>
+                        <span>Noise Gate (Optional)</span>
+                        <span className="text-yellow-500">{threshold === 0 ? "Off (Direct Mic)" : `${threshold}%`}</span>
                     </label>
                     <input
                         type="range"
@@ -424,12 +460,12 @@ export default function Microphone() {
                             const val = Number(e.target.value);
                             setThreshold(val);
                             thresholdRef.current = val;
-                            applyGainState();
+                            syncOutgoingTrack();
                         }}
                         className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer accent-yellow-500"
                     />
                     <p className="text-gray-500 text-[10px] mt-2 leading-tight">
-                        Keep Off for best voice clarity. Raise the slider if you hear background echo.
+                        Off sends raw microphone audio directly. Raise only if you hear background echo.
                     </p>
                 </div>
 
