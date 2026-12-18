@@ -1,16 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 export default function Home() {
-    const [showTutorial, setShowTutorial] = useState(false);
+    const [showTutorial, setShowTutorial] = useState(() => localStorage.getItem("hasSeenTutorial") !== "true");
     const [tutorialPage, setTutorialPage] = useState(1);
-
-    useEffect(() => {
-        const hasSeen = localStorage.getItem("hasSeenTutorial");
-        if (hasSeen !== "true") {
-            setShowTutorial(true);
-        }
-    }, []);
 
     const closeTutorial = () => {
         localStorage.setItem("hasSeenTutorial", "true");

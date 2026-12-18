@@ -55,8 +55,24 @@ class SessionManager {
 
     async kickParticipant(sessionId, participantId, deviceId) {
         await redis.sAdd(`session:${sessionId}:blocked`, deviceId);
+        await redis.expire(`session:${sessionId}:blocked`, 86400);
         await redis.hDel(`session:${sessionId}:participants`, participantId);
         await redis.del(`socket:${participantId}`);
+    }
+
+    async getHostSession(hostSocketId) {
+        return await redis.get(`host:${hostSocketId}`);
+    }
+
+    async isParticipantInSession(sessionId, participantId) {
+        return await redis.hExists(`session:${sessionId}:participants`, participantId);
+    }
+
+    async getSessionStatus(sessionId) {
+        const exists = await redis.exists(`session:${sessionId}`);
+        if (!exists) return { exists: false, isActive: false };
+        const isActiveStr = await redis.hGet(`session:${sessionId}`, "isActive");
+        return { exists: true, isActive: isActiveStr === "true" };
     }
 
     async setSessionActive(hostSocketId) {

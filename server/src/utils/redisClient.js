@@ -5,8 +5,7 @@ const redisUrl = process.env.REDIS_URL;
 export const pubClient = createClient({ 
     url: redisUrl,
     socket: {
-        tls: true,
-        rejectUnauthorized: false,
+        ...(redisUrl?.startsWith("rediss://") ? { tls: true } : {}),
         reconnectStrategy: (retries) => {
             if (retries > 10) return new Error('Redis max retries reached');
             return Math.min(retries * 100, 3000);

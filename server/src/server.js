@@ -7,13 +7,14 @@ import { setupSocketHandlers } from "./sockets/socketHandler.js";
 import { pubClient, subClient, connectRedis } from "./utils/redisClient.js";
 
 const PORT = process.env.PORT || 5000;
+const clientOrigin = (process.env.CLIENT_URL || "http://localhost:5173").trim().replace(/\/$/, "");
 const server = http.createServer(app);
 
 const io = new Server(server, {
     pingTimeout: 86400000, // 24 hours (prevents dropping background tabs like YouTube)
     pingInterval: 25000,
     cors: {
-        origin: process.env.CLIENT_URL || "http://localhost:5173",
+        origin: clientOrigin,
         methods: ["GET", "POST"]
     }
 });

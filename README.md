@@ -26,7 +26,7 @@ VoiceLink is a MERN stack web application that allows a smartphone to be used as
 - Express.js
 
 ### Database
-- MongoDB
+- Redis (Upstash)
 
 ### Real-Time Communication
 - WebRTC
@@ -56,6 +56,19 @@ cd ../server
 npm install
 ```
 
+### Environment Variables
+
+- `server/.env`:
+  ```env
+  PORT=5000
+  CLIENT_URL=http://localhost:5173
+  REDIS_URL=rediss://...
+  ```
+- `client/.env`:
+  ```env
+  VITE_SERVER_URL=http://localhost:5000
+  ```
+
 ## ▶️ Running the Project
 
 ### Start Backend
@@ -69,13 +82,13 @@ npm run dev
 
 ```bash
 cd client
-npm start
+npm run dev
 ```
 
 The frontend will run on:
 
 ```
-http://localhost:3000
+http://localhost:5173
 ```
 
 The backend will run on:

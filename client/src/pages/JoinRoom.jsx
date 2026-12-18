@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Scanner } from '@yudiel/react-qr-scanner';
 import socket from "../socket/socket.js";
@@ -28,21 +28,16 @@ export default function JoinRoom() {
             return;
         }
 
-        socket.emit("session:join", { 
-            sessionId: sessionId.toUpperCase(), 
-            username: username.trim(),
-            deviceId: getDeviceId()
-        });
+        socket.off("session:error");
+        socket.off("session:joined");
 
-        socket.on("session:error", (data) => {
+        socket.once("session:error", (data) => {
             setError(data.message);
-            socket.off("session:error");
             socket.off("session:joined");
         });
 
-        socket.on("session:joined", (data) => {
+        socket.once("session:joined", (data) => {
             socket.off("session:error");
-            socket.off("session:joined");
             navigate("/microphone", { 
                 state: { 
                     sessionId: data.sessionId, 
@@ -51,6 +46,12 @@ export default function JoinRoom() {
                     username: username.trim()
                 } 
             });
+        });
+
+        socket.emit("session:join", { 
+            sessionId: sessionId.trim().toUpperCase(), 
+            username: username.trim(),
+            deviceId: getDeviceId()
         });
     };
 
